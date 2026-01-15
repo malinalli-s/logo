@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SVG curva con mouse</title>
+  <style>
+    html, body { height:100%; margin:0; background:#fff; }
+    .wrap { height:100%; display:grid; place-items:center; overflow:hidden; }
+    #stage { width:min(900px, 92vw); aspect-ratio: 877 / 519; }
+    svg { width:100%; height:100%; display:block; }
+  </style>
+</head>
+<body>
+  <div class="wrap"><div id="stage"></div></div>
+
+<script>
+(async function () {
+  const stage = document.getElementById("stage");
+
+  // 1) Cargar SOLO 3-pieza.svg e insertarlo inline
+  const svgText = await (await fetch("./3-pieza.svg")).text();
+  stage.innerHTML = svgText;
+
+  const svg = stage.querySelector("svg");
+
+  // 2) (Opcional) Asegurar redondeado base (puedes quitarlo si no quieres)
+  svg.querySelectorAll("path").forEach(p => {
+    p.style.strokeLinecap = "round";
+    p.style.strokeLinejoin = "round";
+  });
+
+  // 3) Crear filtro de deformación (curvatura)
+  //    Esto NO redibuja: solo deforma visualmente el trazo.
+  const svgns = "http://www.w3.org/2000/svg";
+
+  // defs
+  let defs = svg.querySelector("defs");
+  if (!defs) {
+    defs = document.createElementNS(svgns, "defs");
+    svg.insertBefore(defs, svg.firstChild);
+  }
+
+  const filter = document.createElementNS(svgns, "filter");
+  filter.setAttribute("id", "warp");
+  filter.setAttribute("x", "-20%");
+  filter.setAttribute("y", "-20%");
+  filter.setAttribute("width", "140%");
+  filter.setAttribute("height", "140%");
+  defs.appendChild(filter);
+
+  const turb = document.createElementNS(svgns, "feTurbulence");
+  turb.setAttribute("type", "fractalNoise");
+  turb.setAttribute("baseFrequency", "0.012"); // textura suave
+  turb.setAttribute("numOctaves", "1");
+  turb.setAttribute("seed", "2");
+  turb.setAttribute("result", "noise");
+  filter.appendChild(turb);
+
+  const disp = document.createElementNS(svgns, "feDisplacementMap");
+  disp.setAttribute("in", "SourceGraphic");
+  disp.setAttribute("in2", "noise");
+  disp.setAttribute("scale", "0");             // empieza sin deformación
+  disp.setAttribute("xChannelSelector", "R");
+  disp.setAttribute("yChannelSelector", "G");
+  filter.appendChild(disp);
+
+  // 4) Aplicar filtro a TODO el dibujo
+  //    (Si quisieras, se puede aplicar a un <g>, pero así ya funciona.)
+  svg.style.filter = "url(#warp)";
+
+  // 5) Interacción: mouse controla "curvatura"
+  //    - Mouse X: cambia la frecuencia (tipo de ondulación)
+  //    - Mouse Y: cambia la intensidad (scale)
+  let targetScale = 0;
+  let currentScale = 0;
+  let targetFreq = 0.012;
+  let currentFreq = 0.012;
+
+  function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+  function lerp(a,b,t){ return a + (b-a)*t; }
+
+  window.addEventListener("mousemove", (e) => {
+    const rx = clamp01(e.clientX / window.innerWidth);
+    const ry = clamp01(e.clientY / window.innerHeight);
+
+    // Más arriba = más curvo (ajusta a tu gusto)
+    targetScale = (1 - ry) * 22; // 0..22 (curvatura visible pero elegante)
+
+    // X controla el "tipo" de curva (frecuencia)
+    // baja frecuencia = curvas amplias; alta = vibración fina
+    targetFreq = 0.006 + rx * 0.02; // 0.006..0.026
+  }, { passive:true });
+
+  // 6) Animación suave (sin “saltos”)
+  function tick(){
+    currentScale = lerp(currentScale, targetScale, 0.08);
+    currentFreq  = lerp(currentFreq,  targetFreq,  0.08);
+
+    disp.setAttribute("scale", currentScale.toFixed(2));
+    turb.setAttribute("baseFrequency", currentFreq.toFixed(4));
+
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+})();
+</script>
+</body>
+</html>

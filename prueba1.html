@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Identidad viva (SVG + JS)</title>
+  <style>
+    html, body { height:100%; margin:0; background:#fff; }
+    .wrap {
+      height:100%;
+      display:grid;
+      place-items:center;
+      overflow:hidden;
+    }
+    #stage {
+      width:min(900px, 92vw);
+      aspect-ratio: 877 / 519; /* tu viewBox */
+      position:relative;
+    }
+    .layer {
+      position:absolute;
+      inset:0;
+      opacity:0;
+      transition: opacity 220ms ease;
+      will-change: opacity, transform;
+      transform-origin: 50% 50%;
+    }
+    .layer.active { opacity:1; }
+    /* Para que se vea limpio */
+    svg { width:100%; height:100%; display:block; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="stage" aria-label="Logo reactivo"></div>
+  </div>
+
+<script>
+(async function(){
+  const files = ["3-pieza.svg","4-pieza.svg","5-pieza.svg","6-pieza.svg"];
+  const stage = document.getElementById("stage");
+
+  // 1) Cargar SVGs como capas
+  const layers = [];
+  for (const f of files) {
+    const res = await fetch(f);
+    const txt = await res.text();
+    const div = document.createElement("div");
+    div.className = "layer";
+    div.innerHTML = txt; // inline SVG real (editable con JS)
+    stage.appendChild(div);
+    layers.push(div);
+  }
+
+  // 2) Helper: aplica estilo (redondeado) + preparar “dibujado”
+  function prepPaths(layer) {
+    const svg = layer.querySelector("svg");
+    const paths = svg.querySelectorAll("path");
+
+    paths.forEach(p => {
+      // Respetar tus estilos base (ya traen fill:none; stroke:#231f20; stroke-width:4.17px)
+      p.style.fill = "none";
+
+      // Preparar técnica “draw”
+      const len = p.getTotalLength();
+      p.style.strokeDasharray = `${len}`;
+      // Nota: no seteamos offset aquí siempre, lo controlamos al activar
+    });
+
+    return paths;
+  }
+
+  // cache de paths por capa
+  const layerPaths = layers.map(prepPaths);
+
+  // 3) Activar una capa con redibujo
+  let activeIndex = 0;
+
+  function activate(index) {
+    if (index === activeIndex) return;
+
+    // desactivar anterior
+    layers[activeIndex].classList.remove("active");
+
+    // activar nueva
+    activeIndex = index;
+    layers[activeIndex].classList.add("active");
+
+    // redibujo del trazo al entrar
+    const paths = layerPaths[activeIndex];
+    paths.forEach(p => {
+      const len = p.getTotalLength();
+      p.style.strokeDashoffset = `${len}`;
+    });
+
+    const duration = 520; // ms
+    const start = performance.now();
+
+    function tick(now){
+      const t = Math.min(1, (now - start) / duration);
+      const ease = 1 - Math.pow(1 - t, 3); // easeOutCubic
+
+      paths.forEach(p => {
+        const len = p.getTotalLength();
+        p.style.strokeDashoffset = `${(1 - ease) * len}`;
+      });
+
+      if (t < 1) requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  // activar inicial (pieza 3)
+  layers[0].classList.add("active");
+  // dibuja inicial
+  activate(0); // (no cambia) pero dejamos el sistema listo
+  // Forzamos dibujado inicial:
+  {
+    const paths = layerPaths[0];
+    paths.forEach(p => {
+      const len = p.getTotalLength();
+      p.style.strokeDashoffset = `${len}`;
+    });
+    const start = performance.now();
+    const duration = 520;
+    (function tick(now){
+      const t = Math.min(1, (now - start) / duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      paths.forEach(p => {
+        const len = p.getTotalLength();
+        p.style.strokeDashoffset = `${(1 - ease) * len}`;
+      });
+      if (t < 1) requestAnimationFrame(tick);
+    })(start);
+  }
+
+  // 4) Interacción:
+  // Mouse X: selecciona pieza 3–6 (4 estados)
+  // Mouse Y: “redondeado” continuo (cap/join + grosor)
+  function clamp01(x){ return Math.max(0, Math.min(1, x)); }
+
+  function applyRoundness(round01) {
+    // Mapea 0..1 a estilos
+    // 0 = duro: cap butt, join miter, grosor base
+    // 1 = suave: cap round, join round, grosor un poco mayor (opcional)
+    const hard = round01 < 0.5;
+
+    const cap = hard ? "butt" : "round";
+    const join = hard ? "miter" : "round";
+    const w = 4.17 * (0.85 + round01 * 0.45); // ~3.5px .. ~5.4px
+
+    // Aplica a TODAS las capas para que el cambio se sienta continuo
+    layers.forEach((layer, i) => {
+      const svg = layer.querySelector("svg");
+      // micro “respiración” opcional con roundness:
+      const s = 1 + (round01 - 0.5) * 0.02; // -1%..+1%
+      layer.style.transform = `scale(${s})`;
+
+      layerPaths[i].forEach(p => {
+        p.style.strokeLinecap = cap;
+        p.style.strokeLinejoin = join;
+        p.style.strokeWidth = `${w}px`;
+        p.style.strokeMiterlimit = `${1 + (1-round01)*8}`; // más punta cuando es duro
+      });
+    });
+  }
+
+  // estado inicial de roundness
+  applyRoundness(0.75);
+
+  // Mouse move
+  window.addEventListener("mousemove", (e) => {
+    const rX = clamp01(e.clientX / window.innerWidth);
+    const rY = clamp01(e.clientY / window.innerHeight);
+
+    // Selección por X (0..1) => 0..3
+    const idx = Math.min(3, Math.floor(rX * 4));
+    activate(idx);
+
+    // “Redondeado” por Y (arriba suave, abajo duro) o al revés:
+    const round01 = 1 - rY;
+    applyRoundness(round01);
+  }, { passive:true });
+
+  // Click: “congelar”/“liberar” (opcional)
+  let frozen = false;
+  window.addEventListener("click", () => {
+    frozen = !frozen;
+    if (frozen) {
+      window.removeEventListener("mousemove", mouseHandler);
+    }
+  });
+
+  // Si quieres congelar en lugar de quitar handler, ignora esto.
+  // (Lo dejo simple: puedes eliminar toda la parte click si no la quieres)
+
+  // Para evitar referencia a mouseHandler (si no usas freeze), comenta la sección de click.
+})();
+</script>
+</body>
+</html>

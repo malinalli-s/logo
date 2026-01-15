@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Logo vivo estable (morph por redondeo)</title>
+  <style>
+    html, body { height:100%; margin:0; background:#fff; }
+    .wrap { height:100%; display:grid; place-items:center; }
+    #stage { width:min(900px, 92vw); aspect-ratio: 877/519; }
+    svg { width:100%; height:100%; display:block; }
+  </style>
+</head>
+<body>
+  <div class="wrap"><div id="stage"></div></div>
+
+  <script src="https://unpkg.com/flubber@0.4.2/build/flubber.min.js"></script>
+  <script>
+  (async function () {
+    const files = ["3-pieza.svg","4-pieza.svg","5-pieza.svg","6-pieza.svg"];
+    const stage = document.getElementById("stage");
+
+    async function loadSVG(url){
+      const txt = await (await fetch(url)).text();
+      const doc = new DOMParser().parseFromString(txt, "image/svg+xml");
+      return doc.querySelector("svg");
+    }
+
+    // 1) Cargamos SVGs
+    const svgs = await Promise.all(files.map(loadSVG));
+
+    // 2) Insertamos el SVG base (pieza 3) inline
+    stage.innerHTML = svgs[0].outerHTML;
+    const svg = stage.querySelector("svg");
+
+    // Asegura comportamiento de viewBox estable (por si acaso)
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+    // 3) Creamos un “sandbox” oculto para medir getBBox() (necesita estar en DOM)
+    const sandbox = document.createElement("div");
+    sandbox.style.position = "absolute";
+    sandbox.style.left = "-99999px";
+    sandbox.style.top = "-99999px";
+    sandbox.style.visibility = "hidden";
+    document.body.appendChild(sandbox);
+
+    // Función: devuelve paths ordenados por posición (x,y) usando getBBox
+    function getSortedPaths(svgEl){
+      const clone = svgEl.cloneNode(true);
+      sandbox.appendChild(clone);
+
+      const paths = Array.from(clone.querySelectorAll("path"));
+      const items = paths.map((p, idx) => {
+        const b = p.getBBox();
+        const cx = b.x + b.width / 2;
+        const cy = b.y + b.height / 2;
+        return { idx, d: p.getAttribute("d"), cx, cy };
+      });
+
+      // Orden consistente: por columna (cx) y luego por fila (cy)
+      items.sort((a,b)=> (a.cx - b.cx) || (a.cy - b.cy));
+
+      sandbox.removeChild(clone);
+      return items;
+    }
+
+    // 4) Ordenamos los d de cada SVG con el mismo criterio espacial
+    const sorted3 = getSortedPaths(svgs[0]);
+    const sorted4 = getSortedPaths(svgs[1]);
+    const sorted5 = getSortedPaths(svgs[2]);
+    const sorted6 = getSortedPaths(svgs[3]);
+
+    // Importante: reordenar también los paths DEL SVG QUE SE VE en pantalla
+    const displayPaths = Array.from(svg.querySelectorAll("path"));
+    const displayItems = displayPaths.map((p) => {
+      const b = p.getBBox();
+      return { p, cx: b.x + b.width/2, cy: b.y + b.height/2 };
+    });
+    displayItems.sort((a,b)=> (a.cx - b.cx) || (a.cy - b.cy));
+    const paths = displayItems.map(it => it.p);
+
+    // Estilo (opcional)
+    paths.forEach(p=>{
+      p.style.fill = "none";
+      p.style.strokeLinecap = "round";
+      p.style.strokeLinejoin = "round";
+    });
+
+    // 5) Precalcular interpoladores por path (ahora sí, cada uno con su “pareja” correcta)
+    const opts = { maxSegmentLength: 6 };
+
+    const interp34 = sorted3.map((it, i) => flubber.interpolate(it.d, sorted4[i].d, opts));
+    const interp45 = sorted3.map((_,  i) => flubber.interpolate(sorted4[i].d, sorted5[i].d, opts));
+    const interp56 = sorted3.map((_,  i) => flubber.interpolate(sorted5[i].d, sorted6[i].d, opts));
+
+    // 6) Mouse SOLO dentro del stage
+    let target = 0, current = 0;
+    function clamp01(v){ return Math.max(0, Math.min(1, v)); }
+    function lerp(a,b,t){ return a + (b-a)*t; }
+
+    stage.addEventListener("mousemove", (e)=>{
+      const r = stage.getBoundingClientRect();
+      const y = (e.clientY - r.top) / r.height;
+      target = 1 - clamp01(y); // arriba -> más redondeado (6), abajo -> menos (3)
+    }, { passive:true });
+
+    // Si el mouse sale del stage, nos quedamos con el último valor (no brinca)
+    stage.addEventListener("mouseleave", ()=>{ /* no actualiza */ }, { passive:true });
+
+    function setMorph(t){
+      if (t <= 1/3){
+        const u = t / (1/3);
+        paths.forEach((p,i)=> p.setAttribute("d", interp34[i](u)));
+      } else if (t <= 2/3){
+        const u = (t - 1/3) / (1/3);
+        paths.forEach((p,i)=> p.setAttribute("d", interp45[i](u)));
+      } else {
+        const u = (t - 2/3) / (1/3);
+        paths.forEach((p,i)=> p.setAttribute("d", interp56[i](u)));
+      }
+    }
+
+    function tick(){
+      current = lerp(current, target, 0.12); // suavidad
+      setMorph(current);
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+
+  })();
+  </script>
+</body>
+</html>
